@@ -9,10 +9,10 @@ the files are served as they are, and `api/` holds the serverless functions.
 | `404.html`, `404.css` | The shared not-found page. |
 | `sw.js` | Service worker: the offline shell, and the update bar's waiting worker. |
 | `manifest.json` | PWA manifest. |
-| `css/theme.css` | The uwuapps theme, verbatim from `uwuapps-theme.md`, time-based mode included. |
+| `css/theme.css` | The uwuapps theme, verbatim from `docs/uwuapps-theme.md`, time-based mode included. |
 | `css/style.css` | Layout, the board, the number pad. Board colours are tokens at the top. |
 | `js/` | ES modules, below. |
-| `api/` | The leaderboard API, below. |
+| `api/` | The leaderboard API and the relay credentials, below. |
 | `images/` | Manifest screenshots, at the sizes `manifest.json` gives. |
 
 ## js
@@ -31,7 +31,7 @@ the browser and the server always agree on a game.
 | `board.js` | The board on screen: nine boxes of nine cells, selection, arrow keys. |
 | `game.js` | The game screen: setup, play, undo, hints, Solve, result, submit, saving. |
 | `replay.js` | The instant replay. |
-| `net.js` | Pairing over PeerJS, STUN only, from `STUN-p2p-spec.md`. |
+| `net.js` | Pairing over PeerJS, from `docs/STUN-p2p-spec.md`, with the TURN fallback of `docs/CFTURN-p2p-spec.md`. |
 | `multiplayer.js` | Network games on top of `net.js`: hosting, joining, race and co-op. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `steps.js` | Pure too, for the solver: reading a pasted grid, clashes, candidates, and the next step a person can see. |
@@ -812,10 +812,31 @@ to prove who found the digits.
 
 ## Network games
 
-Per `STUN-p2p-spec.md`: STUN only, no TURN relay. **Both devices have to be
-on the same network**: the same wifi, or one sharing a hotspot with the
-other. PeerJS loads from cdnjs only when somebody hosts or joins, and is
-never cached. The host sends a snapshot 20 times a second.
+Per `docs/STUN-p2p-spec.md` and `docs/CFTURN-p2p-spec.md`. PeerJS loads from
+cdnjs only when somebody hosts or joins, and is never cached. The host sends
+a snapshot 20 times a second.
+
+**Direct first, relay second.** A guest first tries for 15 seconds with STUN
+only, which works on the same wifi or a hotspot. If that cannot reach the
+host, it fetches TURN credentials from `/api/turn` and tries once more, for
+20 seconds, with Cloudflare's relay added. The screen says "Trying another
+route." meanwhile, and never shows the failure in between. After 5 seconds of
+a slow direct attempt the credentials are fetched ahead. A code that needed
+the relay is remembered for the tab (sessionStorage), so a reconnect goes
+straight to it. If the credentials cannot be had (403, 429, 503, offline),
+the guest shows the same "could not reach" message as without the relay. A
+wrong code or a broker error never touches the relay. The host is unchanged
+and stays STUN only; a relayed guest shows "via relay" once connected.
+
+The relay carries DTLS encrypted packets: Cloudflare sees both IP addresses
+and how much passes, never the moves. Credentials live only in memory, never
+in storage. No TURN URL is in the site's files; `scripts/check-turn.mjs`
+fails if one appears.
+
+To test the relay on purpose, open the console on the guest and run
+`(await import("/js/multiplayer.js")).join("CODE", { forceRelay: true })`,
+then check the selected pair in `chrome://webrtc-internals` or
+`about:webrtc`: it should have a `relay` candidate.
 
 In a race each board is its player's own, like a solo game; the guest sends
 its progress, and the host holds the match: the puzzle, the start ticket
@@ -843,6 +864,7 @@ if a visitor still has it, is replaced the same way, and its cache deleted.
 | `POST /api/game/finish` | `game_id, client_key, side, log` | `elapsed_ms, server_seed` |
 | `POST /api/game/submit` | `game_id, client_key, name, side, log` | `name, score, time_bonus, elapsed_ms, mistakes, hints, rank, best_score, total, games, total_rank, daily_rank` |
 | `POST /api/leaderboard/name` | `name` | `name`, cleaned, or a `400` saying why not |
+| `POST /api/turn` | `{}` | `iceServers, ttl`: Cloudflare TURN credentials for 4 hours |
 | `GET /api/leaderboard` | `?board=best`, `?board=total`, or `?board=daily&date=YYYY-MM-DD&kind=classic` (or `killer`) | `board, entries`, and a daily's `date, kind`, cached 30 s |
 | `GET /api/leaderboard` | `?board=days&name=...` | `board, name, dates`: the days whose daily, of either kind, the name has on the board, oldest first, for the calendar; cached 30 s |
 | `GET /api/leaderboard` | `?board=made&seed=...`, or `?board=made&q=...` | `board, seed, code, entries` for one made puzzle's board; `board, q, puzzles` (each with its `code`) for the list or a search, which also matches short codes; cached 30 s |
@@ -887,3 +909,7 @@ deployments, since anything in this directory would otherwise be served.
 | `SUPABASE_URL` | The shared uwuapps project. |
 | `SUPABASE_SERVICE_KEY` | Service role key. Server side only, never sent to a browser. |
 | `DAILY_SECRET` | Picks each day's puzzle. Set it once and leave it. |
+| `CF_TURN_KEY_ID` | Cloudflare TURN key ID. Without it, network games stay STUN only. |
+| `CF_TURN_API_TOKEN` | That key's API token. Server side only, never sent to a browser. |
+| `TURN_ALLOWED_ORIGINS` | Optional. Extra origins allowed to use `/api/turn`, comma separated. |
+| `TURN_DISABLED` | Optional. Any value switches the relay off, after a redeploy. |

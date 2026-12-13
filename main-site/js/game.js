@@ -80,8 +80,8 @@ function modeNote() {
   if (setup.mode === "create") return "Make your own puzzle: put the clues in, check it has exactly one answer, then share it as a seed, copy it, or save it as an image.";
   if (setup.mode === "solver") return "Stuck on a puzzle from a book, a newspaper or another app? Type it in for hints that say why, a check of your digits, or the whole answer. Not scored.";
   return setup.kind === "race"
-    ? "Race someone on the same wifi: the same puzzle, each on your own board. Scored when started online."
-    : "Solve one board together on the same wifi. Co-op games are not scored.";
+    ? "Race someone on another device, best on the same wifi: the same puzzle, each on your own board. Scored when started online."
+    : "Solve one board together on another device, best on the same wifi. Co-op games are not scored.";
 }
 
 // The chosen number of free hints, null for all of them, or undefined if
