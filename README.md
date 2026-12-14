@@ -65,6 +65,31 @@ Without the Supabase variables the site still works in full; the API answers
 Cloudflare ones, `/api/turn` answers 503 and network games stay STUN only,
 exactly as before the relay.
 
+## Online matches
+
+"Find a match" (Network, beside Host and Join) pairs a player with a stranger
+who is searching too, then plays over the normal peer-to-peer pairing (STUN,
+then the relay). One queue is shared by every uwuapps game
+(`migrations/005_uwugames_matchmaking.sql`); this game's side is
+`main-site/api/match.js` (app `sudoku`, two players) and `main-site/js/matchmaking.js`. A search
+polls `/api/match` every 2 seconds. Players are matched by skill first: a
+window of 0.1 around the searcher's skill that widens with the wait, until
+after 30 seconds anyone matches. The longest-waiting player hosts, with their
+own options (race or co-op, level, free hints; the puzzle is picked by the
+server), shown to the other on "Match found". A race is ranked as usual. The
+host gives up after 30 seconds if nobody joins; a guest retries a host that is
+not registered yet for about 20 seconds; both can then "Search again".
+
+Skill is a 0 to 1 percentile (1 best) from `sudoku_match_skill`
+(`migrations/006_sudoku_match_skill.sql`): the mean of the browser's best three
+leaderboard scores (rows tied to its client key through each game's
+host_key/guest_key, made puzzles left out) against every browser's. Higher
+score is better here, and a score already includes level and time. No history
+means unrated (0.5). If 006 is not applied the API falls back to unrated.
+
+By hand: run 005 then 006 in Supabase, and add a Vercel Firewall rule for
+`/api/match`, keyed by IP, 120 requests per 60 seconds, action Deny.
+
 ## The relay: cost and emergency stop
 
 Cloudflare bills relayed data sent to clients: the first 1,000 GB a month is

@@ -132,6 +132,7 @@ function renderSetup() {
   $("tutorialGroup").classList.toggle("hidden", !variants);
   $("tutorialNote").textContent = tutorialNote();
   $("joinForm").classList.toggle("hidden", setup.mode !== "network");
+  $("matchGroup").classList.toggle("hidden", setup.mode !== "network");
   $("startLabel").textContent = launching
     ? "Starting"
     : setup.mode === "network"
@@ -344,6 +345,19 @@ async function onStart() {
     return;
   }
   launch({ mode: "solo", level: setup.level, seed, maxHints });
+}
+
+// The options an online match would be hosted with, from the setup screen: a
+// race or co-op at the chosen level and free hints, on a puzzle the server
+// picks. Null (and a nudge) if the custom hints are not a number.
+export function matchPlan() {
+  const maxHints = maxHintsFromSetup();
+  if (maxHints === undefined) {
+    $("hintNote").textContent = "Enter a whole number of free hints, 0 to 81.";
+    shake($("customHints"));
+    return null;
+  }
+  return { kind: setup.kind, level: setup.level, seed: null, maxHints };
 }
 
 function setLaunching(on) {
