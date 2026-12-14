@@ -870,6 +870,23 @@ means unrated (0.5). If 006 is not applied the API falls back to unrated.
 By hand: run 005 then 006 in Supabase, and add a Vercel Firewall rule for
 `/api/match`, keyed by IP, 120 requests per 60 seconds, action Deny.
 
+## Live chat
+
+Network games (race and co-op, hosted by code or found as an online match) have
+a chat button once the other device is connected. Messages go over the game's
+own peer-to-peer connection, relayed by the host, and are never sent to or
+stored on a server; they are gone when the game ends. Text is up to 140
+characters and goes through the GFTV word filter (the same lists as
+links.gftv.asia, `main-site/js/chat-core.js`), links are masked, and there are
+one-tap quick reactions. The host cleans and rate limits (3 messages per 5
+seconds per player) and names each line from its own player list. Each player
+can mute the other on their own device, and turn chat off for the whole device
+in Settings (or "Turn chat off" in the panel): nothing is sent and incoming
+chat is dropped, while a host still relays for others. The host can remove a
+player ("Remove" in the chat panel): they are told, disconnected and refused for
+the rest of the session. `scripts/test-chat.mjs` covers the filter, rate limit,
+relay and removal.
+
 ## Offline and updates
 
 Everything the page loads is precached, the Jua font included, so the site

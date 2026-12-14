@@ -224,9 +224,11 @@ class Connection extends EventTarget {
 /* ---- host ---- */
 
 export class Host extends Connection {
-  constructor({ maxGuests = 1 } = {}) {
+  constructor({ maxGuests = 1, banned = new Set() } = {}) {
     super();
     this.maxGuests = maxGuests;
+    // Peer ids the host removed: refused for the rest of the session.
+    this.banned = banned;
     this.links = new Map(); // guest peer id -> open link
   }
 
@@ -240,6 +242,10 @@ export class Host extends Connection {
 
     this.peer.on("open", () => this.refreshStatus());
     this.peer.on("connection", (link) => {
+      if (this.banned.has(link.peer)) {
+        link.on("open", () => link.close({ flush: true }));
+        return;
+      }
       if (this.maxGuests === 1) {
         // The newcomer replaces the incumbent.
         for (const old of [...this.links.values()]) this.drop(old);
@@ -286,6 +292,22 @@ export class Host extends Connection {
   drop(link) {
     this.links.delete(link.peer);
     link.close();
+  }
+
+  // Removing a guest on purpose: told first, then closed with a flush so the
+  // notice arrives, and its peer id is refused from now on.
+  kick(id) {
+    const link = this.links.get(id);
+    this.banned.add(id);
+    if (!link) return;
+    this.links.delete(id);
+    try {
+      link.send({ type: "kicked" });
+    } catch {
+      // Already closing.
+    }
+    link.close({ flush: true });
+    this.refreshStatus();
   }
 
   dropAll() {

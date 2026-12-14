@@ -17,6 +17,10 @@
 //                                       race guest to host, its own board
 //   { type: "act", match, k, c, d }    co-op guest to host, one action
 //   { type: "ping" }                   guest to host, the guest's heartbeat
+//   { type: "chat", text }             guest to host, raw text
+//   { type: "chat", from, name, text } host to everyone, cleaned and named
+//   { type: "chatSlow" }               host to a sender over the rate limit
+//   { type: "kicked" }                 host to a guest it removed
 //
 // A message about a match that has moved on since is ignored, and the next
 // snapshot heals it.
@@ -41,6 +45,9 @@ import {
   RELAY_TIMEOUT_MS,
   describePeerError,
 } from "./net.js";
+import { chatBegin, chatEnd, chatNote, chatReceive, chatSetConnected, initChat } from "./chat.js";
+import { chatEnabled } from "./chat-core.js";
+import { createRelay, readRelayed } from "./chat-host.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
 import { clientKey } from "./api.js";
 import { getSettings } from "./settings.js";
@@ -106,6 +113,9 @@ let order = [];
 let search = null;
 let online = null;
 let hostWaitTimer = null;
+// Chat: the host's filter and rate limit, and the guests it has removed.
+let relay = createRelay();
+const bannedPeers = new Set();
 let guestRetryTimer = null;
 
 /* ---- the adapter game.js calls ---- */
@@ -196,8 +206,14 @@ async function startHosting(next, { fixedCode = null, matched = null } = {}) {
   $("netKind").textContent = kindLine(plan.kind);
   setNetStatus(navigator.onLine === false ? "Network games need a connection to pair." : "Setting up the code.");
 
-  const mine = new Host({ maxGuests: 1 });
+  const mine = new Host({ maxGuests: 1, banned: bannedPeers });
   host = mine;
+  relay = createRelay();
+  chatBegin({
+    selfId: "host",
+    isHost: true,
+    peers: () => (host?.links.size ? [{ id: "guest", name: guestName() }] : []),
+  });
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
     if (detail.taken && !retriedTaken && !online) {
@@ -214,6 +230,7 @@ async function startHosting(next, { fixedCode = null, matched = null } = {}) {
   });
   mine.addEventListener("leave", () => {
     if (host === mine) {
+      chatNote(`${guestName()} left`);
       game.refresh();
       renderBar();
     }
@@ -263,6 +280,7 @@ function restartWithFreshCode() {
 }
 
 function stopHosting() {
+  chatEnd();
   clearTimeout(hostWaitTimer);
   host?.close();
   host = null;
@@ -294,6 +312,51 @@ async function startNetworkGame() {
     startingGame = false;
   }
   broadcast();
+}
+
+/* ---- chat ---- */
+
+const settingsName = () => getSettings().name || "";
+const onlineName = (isHost) => online?.players?.find((p) => p.host === isHost)?.name || "";
+const hostName = () => (role === "host" ? settingsName() : onlineName(true)) || "Host";
+const guestName = () => (role === "host" ? onlineName(false) : settingsName()) || "Guest";
+
+// Host only. One message in, from "host" (this device) or "guest": cleaned,
+// rate limited, then sent to the guest and shown here. Names are the host's.
+function hostChat(from, raw) {
+  if (role !== "host" || !host) return;
+  const result = relay.handle(from, raw);
+  if (result.kind === "drop") return;
+  if (result.kind === "slow") {
+    if (from === "guest") host.send({ type: "chatSlow" });
+    else chatNote("Slow down a little.");
+    return;
+  }
+  const name = from === "host" ? hostName() : guestName();
+  host.send({ type: "chat", from, name, text: result.text });
+  if (chatEnabled()) chatReceive({ from, name, text: result.text });
+}
+
+function sendChat(text) {
+  if (role === "host") hostChat("host", text);
+  else if (role === "guest") guest?.send({ type: "chat", text });
+}
+
+// Chat shows only while another device is actually on the other end.
+function syncChat() {
+  chatSetConnected(role === "host" ? Boolean(host?.links.size) : role === "guest" ? guest?.status === "connected" : false);
+}
+
+// Host only: remove the guest for the rest of this session.
+function kickGuest() {
+  if (role !== "host" || !host) return;
+  const [id] = [...host.links.keys()];
+  if (!id) return;
+  host.kick(id);
+  store.remove(HOST_CODE_KEY);
+  game.endGame();
+  startHosting({ ...plan, seed: null });
+  setNetStatus("You removed the other player. Share the new code to play again.");
 }
 
 // A race side's progress, and its place once it has finished.
@@ -359,6 +422,9 @@ function onHostMessage(message, from) {
       // Anything that cannot be played is refused by the replay, quietly.
       game.applyAction({ k: message.k, c: message.c, d: message.d, b: 1 });
       return;
+    case "chat":
+      hostChat("guest", message.text);
+      return;
     case "bye":
       // Leaving on purpose: this code is spent, and the game with it.
       store.remove(HOST_CODE_KEY);
@@ -412,11 +478,16 @@ export async function join(input, { forceRelay = false, matched = null } = {}) {
     return;
   }
   if (role !== "guest" || code !== c) reconnects = 0;
+  const sameSession = role === "guest" && code === c;
   closeAll();
   online = matched;
   role = "guest";
   code = c;
   lastState = 0;
+  // A quiet reconnect to the same host keeps the chat so far.
+  if (!sameSession) {
+    chatBegin({ selfId: "guest", isHost: false, peers: () => [{ id: "host", name: hostName() }] });
+  }
 
   if (!game.current()?.role) {
     game.showPanel("net");
@@ -620,6 +691,29 @@ function onGuestMessage(message) {
       }
       renderBar();
       return;
+    case "chat": {
+      if (!chatEnabled()) return;
+      const got = readRelayed(message);
+      if (got) chatReceive(got);
+      return;
+    }
+    case "chatSlow":
+      chatNote("Slow down a little.");
+      return;
+    case "kicked":
+      store.remove(LAST_CODE_KEY);
+      leaveGuest();
+      game.endGame();
+      game.showPanel("net");
+      $("hostView").classList.add("hidden");
+      $("newCodeBtn").classList.add("hidden");
+      $("matchView").classList.add("hidden");
+      $("netRetryBtn").classList.add("hidden");
+      $("matchAgainBtn").classList.add("hidden");
+      $("netTitle").textContent = "Network game";
+      $("netKind").textContent = "";
+      setNetStatus("The host removed you from the game.", true);
+      return;
     case "full":
       setNetStatus("That game already has two players.", true);
       return;
@@ -639,6 +733,7 @@ function sendProgress() {
 }
 
 function leaveGuest() {
+  chatEnd();
   clearTimeout(guestRetryTimer);
   online = null;
   attemptId++;
@@ -758,6 +853,7 @@ function setNetStatus(text, error = false) {
 
 // The line under the board in a network game.
 function renderBar(problem) {
+  syncChat();
   const g = game.current();
   const bar = $("netBar");
   if (!g?.role) {
@@ -840,6 +936,10 @@ function tick() {
 
 export function initMultiplayer({ joinCode } = {}) {
   game.setNet(adapter);
+  initChat({
+    send: sendChat,
+    kick: kickGuest,
+  });
 
   $("joinForm").addEventListener("submit", (e) => {
     e.preventDefault();
