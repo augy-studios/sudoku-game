@@ -35,7 +35,7 @@
 //    ticket is a wrong answer, not a stale one, and cached TURN credentials
 //    (docs/CFTURN-p2p-spec.md) are a spending token that expires.
 
-const VERSION = "uwusudoku-v43";
+const VERSION = "uwusudoku-v44";
 
 const SHELL = `uwusudoku-shell-${VERSION}`;
 
@@ -74,6 +74,7 @@ const PRECACHE = [
   "/js/matchmaking.js",
   "/js/multiplayer.js",
   "/js/net.js",
+  "/js/player-id.js",
   "/js/qr.js",
   "/js/record.js",
   "/js/replay.js",

@@ -115,6 +115,10 @@ player ("Remove" in the chat panel): they are told, disconnected and refused for
 the rest of the session. `scripts/test-chat.mjs` covers the filter, rate limit,
 relay and removal.
 
+Kicks also use a hidden random per-browser id (`js/player-id.js`), so a reload
+doesn't get round them; the id isn't the leaderboard key and never leaves the
+game connection.
+
 ## The relay: cost and emergency stop
 
 Cloudflare bills relayed data sent to clients: the first 1,000 GB a month is

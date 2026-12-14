@@ -117,6 +117,10 @@ let hostWaitTimer = null;
 // Chat: the host's filter and rate limit, and the guests it has removed.
 let relay = createRelay();
 const bannedPeers = new Set();
+// Hidden player ids of those guests. Kept in this tab's sessionStorage so a
+// host reload that hosts the same code again keeps them. Never sent anywhere.
+const BANNED_KEY = "uwusudoku.bannedPids"; // JSON array, at most 50
+const bannedPids = new Set();
 let guestRetryTimer = null;
 // After a reload the host reopens its old code; the broker may not have let go
 // of it yet, so the same code is retried until this time.
@@ -147,8 +151,10 @@ const adapter = {
     guest?.send({ type: "act", match: game.current()?.netMatch ?? 0, k: a.k, c: a.c, d: a.d });
   },
   leave() {
-    if (role === "host") stopHosting();
-    else leaveGuest();
+    if (role === "host") {
+      stopHosting();
+      clearBans();
+    } else leaveGuest();
   },
   nextGame() {
     if (role !== "host" || !plan) return;
@@ -187,7 +193,7 @@ function joinLink(c) {
   return `${location.origin}/?join=${c}`;
 }
 
-async function startHosting(next, { fixedCode = null, matched = null, reopened = false } = {}) {
+async function startHosting(next, { fixedCode = null, matched = null, reopened = false, keepBans = false } = {}) {
   closeAll();
   // Only a match that is still going keeps its record; any other game is a
   // plain party.
@@ -198,8 +204,13 @@ async function startHosting(next, { fixedCode = null, matched = null, reopened =
   match = 0;
   // An online match hosts under the code the matchmaker gave out, and leaves
   // the player's own stored host code alone.
-  code = fixedCode ?? readStored(HOST_CODE_KEY) ?? generateCode();
+  const storedCode = readStored(HOST_CODE_KEY);
+  code = fixedCode ?? storedCode ?? generateCode();
   if (!fixedCode) store.set(HOST_CODE_KEY, code);
+  // The same code again (a reload, or the next game on it) keeps its bans; a
+  // brand-new game or code starts clean.
+  if (keepBans || reopened || (!fixedCode && code === storedCode)) restoreBans();
+  else clearBans();
 
   game.showPanel("net");
   $("hostView").classList.toggle("hidden", Boolean(online));
@@ -213,7 +224,7 @@ async function startHosting(next, { fixedCode = null, matched = null, reopened =
   $("netKind").textContent = kindLine(plan.kind) + (reopened ? ` Reopened your online match: players can rejoin with code ${code}.` : "");
   setNetStatus(navigator.onLine === false ? "Network games need a connection to pair." : "Setting up the code.");
 
-  const mine = new Host({ maxGuests: 1, banned: bannedPeers });
+  const mine = new Host({ maxGuests: 1, banned: bannedPeers, bannedPids });
   host = mine;
   relay = createRelay();
   chatBegin({
@@ -359,15 +370,35 @@ function syncChat() {
   chatSetConnected(role === "host" ? Boolean(host?.links.size) : role === "guest" ? guest?.status === "connected" : false);
 }
 
+function restoreBans() {
+  if (bannedPids.size) return; // still in memory
+  try {
+    const list = JSON.parse(session.get(BANNED_KEY));
+    if (Array.isArray(list)) for (const pid of list.slice(-50)) if (typeof pid === "string") bannedPids.add(pid);
+  } catch {
+    // Nothing saved, or not readable.
+  }
+}
+
+function saveBans() {
+  session.set(BANNED_KEY, JSON.stringify([...bannedPids].slice(-50)));
+}
+
+function clearBans() {
+  bannedPids.clear();
+  session.remove(BANNED_KEY);
+}
+
 // Host only: remove the guest for the rest of this session.
 function kickGuest() {
   if (role !== "host" || !host) return;
   const [id] = [...host.links.keys()];
   if (!id) return;
   host.kick(id);
+  saveBans();
   store.remove(HOST_CODE_KEY);
   game.endGame();
-  startHosting({ ...plan, seed: null });
+  startHosting({ ...plan, seed: null }, { keepBans: true });
   setNetStatus("You removed the other player. Share the new code to play again.");
 }
 
@@ -441,7 +472,7 @@ function onHostMessage(message, from) {
       // Leaving on purpose: this code is spent, and the game with it.
       store.remove(HOST_CODE_KEY);
       game.endGame();
-      startHosting({ ...plan, seed: null });
+      startHosting({ ...plan, seed: null }, { keepBans: true });
       setNetStatus("Your opponent left. Share the new code to play again.");
       return;
     default:
@@ -981,8 +1012,10 @@ export function initMultiplayer({ joinCode } = {}) {
   $("netCancelBtn").addEventListener("click", () => {
     cancelSearch();
     clearTimeout(guestRetryTimer);
-    if (role === "host") stopHosting();
-    else leaveGuest();
+    if (role === "host") {
+      stopHosting();
+      clearBans();
+    } else leaveGuest();
     game.endGame();
   });
 
