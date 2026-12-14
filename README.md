@@ -80,6 +80,14 @@ server), shown to the other on "Match found". A race is ranked as usual. The
 host gives up after 30 seconds if nobody joins; a guest retries a host that is
 not registered yet for about 20 seconds; both can then "Search again".
 
+When a player reloads during an online match, the tab remembers it in
+sessionStorage (`uwusudoku.onlineMatch`, `main-site/js/match-resume.js`) for 15
+minutes, until the party is left, cancelled or ended. On reload the host reopens
+the same code, with the same options, as an ordinary party (no search, no
+auto-start; the host starts it by hand, and the stored personal host code is
+left alone), and a guest rejoins that code with the same retry as above. A game
+in progress is not restored: the reload lands in the lobby.
+
 Skill is a 0 to 1 percentile (1 best) from `sudoku_match_skill`
 (`migrations/006_sudoku_match_skill.sql`): the mean of the browser's best three
 leaderboard scores (rows tied to its client key through each game's
@@ -137,6 +145,7 @@ node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
 node scripts/check-turn.mjs        # no TURN URL or credential in the site
 node scripts/test-engine.mjs       # puzzles, the move log, replays, scores
 node scripts/test-chat.mjs         # chat filter, rate limit, host relay, removal
+node scripts/test-resume.mjs       # reopening an online match after a reload
 node scripts/test-verify.mjs       # the API's game check, without a database
 ```
 

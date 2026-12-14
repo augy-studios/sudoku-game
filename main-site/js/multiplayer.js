@@ -48,6 +48,7 @@ import {
 import { chatBegin, chatEnd, chatNote, chatReceive, chatSetConnected, initChat } from "./chat.js";
 import { chatEnabled } from "./chat-core.js";
 import { createRelay, readRelayed } from "./chat-host.js";
+import { MATCH_KEY, packMatch, readMatch } from "./match-resume.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
 import { clientKey } from "./api.js";
 import { getSettings } from "./settings.js";
@@ -117,6 +118,9 @@ let hostWaitTimer = null;
 let relay = createRelay();
 const bannedPeers = new Set();
 let guestRetryTimer = null;
+// After a reload the host reopens its old code; the broker may not have let go
+// of it yet, so the same code is retried until this time.
+let reopenUntil = 0;
 
 /* ---- the adapter game.js calls ---- */
 
@@ -183,8 +187,11 @@ function joinLink(c) {
   return `${location.origin}/?join=${c}`;
 }
 
-async function startHosting(next, { fixedCode = null, matched = null } = {}) {
+async function startHosting(next, { fixedCode = null, matched = null, reopened = false } = {}) {
   closeAll();
+  // Only a match that is still going keeps its record; any other game is a
+  // plain party.
+  if (!matched && !reopened) session.remove(MATCH_KEY);
   online = matched;
   role = "host";
   plan = { ...next };
@@ -203,7 +210,7 @@ async function startHosting(next, { fixedCode = null, matched = null } = {}) {
   $("netRetryBtn").classList.add("hidden");
   $("matchAgainBtn").classList.add("hidden");
   showMatchInfo();
-  $("netKind").textContent = kindLine(plan.kind);
+  $("netKind").textContent = kindLine(plan.kind) + (reopened ? ` Reopened your online match: players can rejoin with code ${code}.` : "");
   setNetStatus(navigator.onLine === false ? "Network games need a connection to pair." : "Setting up the code.");
 
   const mine = new Host({ maxGuests: 1, banned: bannedPeers });
@@ -216,7 +223,11 @@ async function startHosting(next, { fixedCode = null, matched = null } = {}) {
   });
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
-    if (detail.taken && !retriedTaken && !online) {
+    if (detail.taken && reopened && Date.now() < reopenUntil) {
+      setTimeout(() => host === mine && startHosting(plan, { fixedCode: code, reopened: true }), GUEST_RETRY_EVERY_MS);
+      return;
+    }
+    if (detail.taken && !retriedTaken && !online && !reopened) {
       // Another tab holds it, or the broker has not let go of it yet.
       retriedTaken = true;
       restartWithFreshCode();
@@ -280,6 +291,7 @@ function restartWithFreshCode() {
 }
 
 function stopHosting() {
+  session.remove(MATCH_KEY);
   chatEnd();
   clearTimeout(hostWaitTimer);
   host?.close();
@@ -481,6 +493,7 @@ export async function join(input, { forceRelay = false, matched = null } = {}) {
   const sameSession = role === "guest" && code === c;
   closeAll();
   online = matched;
+  if (!matched) session.remove(MATCH_KEY);
   role = "guest";
   code = c;
   lastState = 0;
@@ -733,6 +746,7 @@ function sendProgress() {
 }
 
 function leaveGuest() {
+  session.remove(MATCH_KEY);
   chatEnd();
   clearTimeout(guestRetryTimer);
   online = null;
@@ -772,6 +786,7 @@ function showMatchInfo() {
 }
 
 function matchFailed(text) {
+  session.remove(MATCH_KEY);
   setNetStatus(text, true);
   $("matchAgainBtn").classList.remove("hidden");
   $("netRetryBtn").classList.add("hidden");
@@ -780,6 +795,7 @@ function matchFailed(text) {
 function startSearch() {
   const wanted = game.matchPlan();
   if (!wanted) return;
+  session.remove(MATCH_KEY);
   closeAll();
   if (role === "host") stopHosting();
   else if (role === "guest") leaveGuest();
@@ -823,6 +839,8 @@ function startSearch() {
     if (search !== mine) return;
     search = null;
     const info = { role: detail.role, players: detail.players, settings: detail.settings, since: Date.now() };
+    // Remembered for this tab, so a reload can reopen it as a party.
+    session.set(MATCH_KEY, packMatch({ ...detail, plan: wanted }));
     if (detail.role === "host") startHosting(wanted, { fixedCode: detail.code, matched: info });
     else join(detail.code, { matched: info });
   });
@@ -979,6 +997,19 @@ export function initMultiplayer({ joinCode } = {}) {
     // Back from the background with a channel that died meanwhile.
     if (role === "guest" && guest?.status === "dropped") join(code);
   });
+
+  // A reload during an online match: reopen it as an ordinary party. Never a
+  // new search. A join link in the address wins, and clears the record.
+  const saved = readMatch(session.get(MATCH_KEY));
+  if (joinCode || !saved) {
+    session.remove(MATCH_KEY);
+  } else if (saved.role === "host") {
+    reopenUntil = Date.now() + GUEST_RETRY_MS;
+    startHosting(saved.plan, { fixedCode: saved.code, reopened: true });
+  } else {
+    // The host may be reloading too: the match flow's own retry applies.
+    join(saved.code, { matched: { role: "guest", players: saved.players, settings: saved.settings, since: Date.now() } });
+  }
 
   // From a join link, or from last time.
   const initial = normaliseCode(joinCode) || readStored(LAST_CODE_KEY) || "";
