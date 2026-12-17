@@ -1489,3 +1489,6 @@ body {
   text-decoration: underline;
   cursor: pointer;
 }
+.net-bar .btn { padding: 2px 10px; font-size: 0.8rem; }
+/* Chat lives outside .game, so it needs its own hide rule. */
+.chat.hidden, .chat-panel.hidden, .chat-badge.hidden, .chat-count.hidden { display: none !important; }
