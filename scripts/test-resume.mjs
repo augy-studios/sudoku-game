@@ -58,4 +58,13 @@ ok("junk is dropped", () => {
   assert.equal(readMatch(packMatch({ ...match, plan: { ...match.plan, maxHints: 99 } }, 1000), 2000), null);
 });
 
+ok("a plain hosted party reloads with no players or settings", () => {
+  const plain = { role: "host", code: "BCD234", size: 2, players: [], settings: {}, plan: match.plan };
+  const got = readMatch(packMatch(plain, 1000), 2000);
+  assert.equal(got.role, "host");
+  assert.deepEqual(got.players, []);
+  assert.deepEqual(got.plan, { kind: "race", level: "M", seed: null, maxHints: 3 });
+  assert.equal(readMatch(packMatch(plain, 1000), 1001 + MATCH_FRESH_MS), null);
+});
+
 console.log(`\n${n} passed`);

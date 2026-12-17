@@ -239,7 +239,7 @@ async function startHosting(next, { fixedCode = null, matched = null, reopened =
   $("netRetryBtn").classList.add("hidden");
   $("matchAgainBtn").classList.add("hidden");
   showMatchInfo();
-  $("netKind").textContent = kindLine(plan.kind) + (reopened ? ` Reopened your online match: players can rejoin with code ${code}.` : "");
+  $("netKind").textContent = kindLine(plan.kind) + (reopened ? ` Reopened your game. Players can rejoin with code ${code}.` : "");
   setNetStatus(navigator.onLine === false ? "Network games need a connection to pair." : "Setting up the code.");
 
   const seat = savedSeat(code);
@@ -319,6 +319,13 @@ function onHostStatus({ status, message }) {
 function restartWithFreshCode() {
   store.remove(HOST_CODE_KEY);
   startHosting(plan);
+}
+
+// A reload hosts this code again, like a reopened online match. Matches keep their players.
+function keepPartyForReload() {
+  if (!plan) return;
+  const m = readMatch(session.get(MATCH_KEY)) ?? { size: 2, players: [], settings: {} };
+  session.set(MATCH_KEY, packMatch({ ...m, role: "host", code, plan }));
 }
 
 function savedSeat(c) {
@@ -1142,7 +1149,10 @@ export function initMultiplayer({ joinCode } = {}) {
   });
   // The host's page is going away: tell guests so they wait for it.
   window.addEventListener("pagehide", (e) => {
-    if (role === "host" && !e.persisted && host?.links.size) host.farewell("host-reload");
+    if (role !== "host" || !host || e.persisted) return;
+    // Keep the code for the reload when a guest is here or a game is on.
+    if (host.links.size || game.current()?.role) keepPartyForReload();
+    if (host.links.size) host.farewell("host-reload");
   });
   $("matchBtn").addEventListener("click", startSearch);
   $("matchAgainBtn").addEventListener("click", startSearch);
